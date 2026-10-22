@@ -1,0 +1,17 @@
+﻿__pycache__/
+*.py[cod]
+venv/
+.venv/
+.env
+.env.*
+!.env.example
+db.sqlite3
+media/
+staticfiles/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/
+*.log
