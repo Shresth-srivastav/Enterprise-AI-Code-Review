@@ -166,6 +166,7 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Django REST Framework
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -177,7 +178,11 @@ REST_FRAMEWORK = {
         "rest_framework.pagination.PageNumberPagination"
     ),
     "PAGE_SIZE": 10,
+    "EXCEPTION_HANDLER": (
+        "core.exceptions.exception_handler.custom_exception_handler"
+    ),
 }
+
 
 # JWT Configuration
 SIMPLE_JWT = {
