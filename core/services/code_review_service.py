@@ -1,8 +1,10 @@
+
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from core.models.code_project import CodeProject
 from core.models.code_review import CodeReview
 from core.repositories.code_project_repository import (
     CodeProjectRepository,
@@ -10,16 +12,19 @@ from core.repositories.code_project_repository import (
 from core.repositories.code_review_repository import (
     CodeReviewRepository,
 )
+from core.engines.analyzer_engine import AnalyzerEngine
 
 
 class CodeReviewService:
     """
-    Orchestrates code review creation and lifecycle management.
+    Orchestrates code review creation, static analysis,
+    and lifecycle management.
     """
 
     def __init__(self) -> None:
         self.project_repository = CodeProjectRepository()
         self.review_repository = CodeReviewRepository()
+        self.analyzer_engine = AnalyzerEngine()
 
     def create_review(
         self,
@@ -27,6 +32,7 @@ class CodeReviewService:
         source_code: str,
         review_type: str = CodeReview.ReviewType.HYBRID,
     ) -> CodeReview:
+
         if not isinstance(source_code, str) or not source_code.strip():
             raise ValidationError({
                 "source_code": "Source code cannot be empty."
@@ -55,16 +61,51 @@ class CodeReviewService:
             review_type=review_type,
         )
 
+    def run_static_analysis(self, review: CodeReview) -> list:
+        """
+        Execute static analysis according to the project's language.
+        """
+
+        if review.review_type == CodeReview.ReviewType.AI:
+            return []
+
+        language = review.project.language
+
+        if language == CodeProject.Language.MIXED:
+            raise ValidationError({
+                "language": (
+                    "Static analysis for mixed-language projects "
+                    "requires individual file-level language metadata."
+                )
+            })
+
+        try:
+            return self.analyzer_engine.analyze(
+                source_code=review.source_code,
+                language=language,
+            )
+        except (ValueError, TypeError) as exc:
+            raise ValidationError({
+                "analysis": str(exc)
+            }) from exc
+
     def start_review(self, review: CodeReview) -> CodeReview:
+        """
+        Start a pending review and execute static analysis.
+        """
+
         if review.status != CodeReview.Status.PENDING:
             raise ValidationError(
                 "Only pending reviews can be started."
             )
 
+        static_findings = self.run_static_analysis(review)
+
         return self.review_repository.update(
             review,
             status=CodeReview.Status.RUNNING,
             started_at=timezone.now(),
+            findings=static_findings,
             error_message="",
         )
 
@@ -75,6 +116,7 @@ class CodeReviewService:
         findings: list,
         summary: str,
     ) -> CodeReview:
+
         if review.status != CodeReview.Status.RUNNING:
             raise ValidationError(
                 "Only running reviews can be completed."
@@ -95,11 +137,19 @@ class CodeReviewService:
                 "Summary must be a string."
             )
 
+        existing_findings = (
+            review.findings
+            if isinstance(review.findings, list)
+            else []
+        )
+
+        combined_findings = existing_findings + findings
+
         return self.review_repository.update(
             review,
             status=CodeReview.Status.COMPLETED,
             corrected_code=corrected_code,
-            findings=findings,
+            findings=combined_findings,
             summary=summary,
             completed_at=timezone.now(),
             error_message="",
@@ -110,6 +160,7 @@ class CodeReviewService:
         review: CodeReview,
         error_message: str,
     ) -> CodeReview:
+
         if review.status not in {
             CodeReview.Status.PENDING,
             CodeReview.Status.RUNNING,
