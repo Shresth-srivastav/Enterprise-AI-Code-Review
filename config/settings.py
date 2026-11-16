@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'corsheaders',
+    'core',
 ]
 
 MIDDLEWARE = [
@@ -197,3 +198,15 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:5500",
     "http://localhost:5500",
 ]
+
+# Code Review Worker Authentication
+
+CODE_REVIEW_WORKER_TOKEN = os.getenv(
+    "CODE_REVIEW_WORKER_TOKEN",
+    "",
+)
+
+if not CODE_REVIEW_WORKER_TOKEN:
+    raise RuntimeError(
+        "CODE_REVIEW_WORKER_TOKEN is missing from .env"
+    )
