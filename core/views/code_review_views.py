@@ -13,7 +13,10 @@ from core.serializers.code_review_serializer import (
     CodeReviewFailureSerializer,
 )
 from core.services.code_review_service import CodeReviewService
-from core.permissions.custom_permissions import IsReviewWorker
+from core.permissions.custom_permissions import (
+    IsReviewWorker,
+    WorkerTokenAuthentication,
+)
 
 
 class CodeReviewListCreateView(generics.ListCreateAPIView):
@@ -71,6 +74,7 @@ class CodeReviewWorkerLifecycleBaseView(
 ):
     """Base view for trusted worker lifecycle operations."""
 
+    authentication_classes = [WorkerTokenAuthentication]
     permission_classes = [IsReviewWorker]
 
     def get_queryset(self):

@@ -1,3 +1,4 @@
+
 from django.db import models
 
 from core.models.base_model import BaseModel
@@ -6,7 +7,8 @@ from core.models.code_project import CodeProject
 
 class CodeReview(BaseModel):
     """
-    Stores the results and status of a code review.
+    Stores code review results, lifecycle status,
+    and background worker processing information.
     """
 
     class Status(models.TextChoices):
@@ -69,6 +71,23 @@ class CodeReview(BaseModel):
     completed_at = models.DateTimeField(
         null=True,
         blank=True,
+    )
+
+    # Background worker recovery fields
+
+    locked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    attempt_count = models.PositiveSmallIntegerField(
+        default=0,
+    )
+
+    worker_id = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
     )
 
     def __str__(self) -> str:

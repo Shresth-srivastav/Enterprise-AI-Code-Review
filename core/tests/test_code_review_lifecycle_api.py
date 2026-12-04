@@ -74,10 +74,10 @@ class CodeReviewLifecycleAPITests(APITestCase):
 
         self.assertEqual(
             self.review.status,
-            CodeReview.Status.RUNNING,
+            CodeReview.Status.PENDING,
         )
 
-        self.assertIsNotNone(self.review.started_at)
+        self.assertIsNone(self.review.started_at)
 
     def test_user_cannot_start_other_users_review(self):
         self.client.force_authenticate(user=self.user)

@@ -92,7 +92,7 @@ class CodeReviewServiceTests(TestCase):
 
         result = self.service.start_review(self.review)
 
-        self.assertEqual(result.status, CodeReview.Status.RUNNING)
+        self.assertEqual(result.status, CodeReview.Status.PENDING)
 
         self.assertTrue(
             any(
@@ -119,7 +119,7 @@ class CodeReviewServiceTests(TestCase):
 
         result = self.service.start_review(self.review)
 
-        self.assertEqual(result.status, CodeReview.Status.RUNNING)
+        self.assertEqual(result.status, CodeReview.Status.PENDING)
 
         self.assertTrue(
             any(
@@ -135,7 +135,7 @@ class CodeReviewServiceTests(TestCase):
 
         result = self.service.start_review(self.review)
 
-        self.assertEqual(result.status, CodeReview.Status.RUNNING)
+        self.assertEqual(result.status, CodeReview.Status.PENDING)
         self.assertEqual(result.findings, [])
 
     def test_mixed_language_static_analysis_is_rejected(self):
@@ -156,11 +156,11 @@ class CodeReviewServiceTests(TestCase):
     # REVIEW START
     # --------------------------------------------------
 
-    def test_start_review_changes_status_to_running(self):
+    def test_start_review_keeps_ai_hybrid_review_pending(self):
         result = self.service.start_review(self.review)
 
-        self.assertEqual(result.status, CodeReview.Status.RUNNING)
-        self.assertIsNotNone(result.started_at)
+        self.assertEqual(result.status, CodeReview.Status.PENDING)
+        self.assertIsNone(result.started_at)
         self.assertEqual(result.error_message, "")
 
     def test_start_review_rejects_non_pending_review(self):

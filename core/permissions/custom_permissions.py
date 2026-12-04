@@ -2,7 +2,56 @@
 import secrets
 
 from django.conf import settings
+
+from rest_framework.authentication import BaseAuthentication
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
+
+
+class WorkerPrincipal:
+    """
+    Represents an authenticated code review worker.
+    """
+
+    is_authenticated = True
+    is_anonymous = False
+
+
+class WorkerTokenAuthentication(BaseAuthentication):
+    """
+    Authenticate trusted workers using a secure API token.
+    """
+
+    def authenticate(self, request):
+        provided_token = request.headers.get(
+            "X-Code-Review-Worker-Token",
+            "",
+        )
+
+        expected_token = settings.CODE_REVIEW_WORKER_TOKEN
+
+        if not provided_token:
+            raise AuthenticationFailed(
+                "Worker authentication token is required."
+            )
+
+        if not expected_token:
+            raise AuthenticationFailed(
+                "Worker authentication is not configured."
+            )
+
+        if not secrets.compare_digest(
+            provided_token,
+            expected_token,
+        ):
+            raise AuthenticationFailed(
+                "Invalid worker authentication token."
+            )
+
+        return WorkerPrincipal(), provided_token
+
+    def authenticate_header(self, request):
+        return "X-Code-Review-Worker-Token"
 
 
 class IsOwner(BasePermission):
@@ -28,23 +77,13 @@ class IsOwner(BasePermission):
 
 class IsReviewWorker(BasePermission):
     """
-    Allow access only to the trusted code review worker.
+    Allow access only to the authenticated code review worker.
     """
 
     message = "Valid worker authentication is required."
 
     def has_permission(self, request, view):
-        provided_token = request.headers.get(
-            "X-Code-Review-Worker-Token",
-            "",
-        )
-
-        expected_token = settings.CODE_REVIEW_WORKER_TOKEN
-
-        if not provided_token or not expected_token:
-            return False
-
-        return secrets.compare_digest(
-            provided_token,
-            expected_token,
+        return (
+            isinstance(request.user, WorkerPrincipal)
+            and request.user.is_authenticated
         )

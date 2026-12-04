@@ -62,9 +62,7 @@ class CodeReviewService:
         )
 
     def run_static_analysis(self, review: CodeReview) -> list:
-        """
-        Execute static analysis according to the project's language.
-        """
+        """Execute static analysis according to project language."""
 
         if review.review_type == CodeReview.ReviewType.AI:
             return []
@@ -89,9 +87,44 @@ class CodeReviewService:
                 "analysis": str(exc)
             }) from exc
 
+    def generate_static_summary(self, findings: list) -> str:
+        """Generate a summary for static-only reviews."""
+
+        if not findings:
+            return (
+                "Static analysis completed successfully. "
+                "No issues were detected."
+            )
+
+        severity_counts = {}
+
+        for finding in findings:
+            severity = str(
+                finding.get("severity", "info")
+            ).lower()
+
+            severity_counts[severity] = (
+                severity_counts.get(severity, 0) + 1
+            )
+
+        total = len(findings)
+
+        severity_summary = ", ".join(
+            f"{count} {severity}"
+            for severity, count in severity_counts.items()
+        )
+
+        return (
+            f"Static analysis completed. "
+            f"{total} issue(s) detected: {severity_summary}."
+        )
+
     def start_review(self, review: CodeReview) -> CodeReview:
         """
-        Start a pending review and execute static analysis.
+        Prepare a pending review for background processing.
+
+        STATIC reviews complete immediately.
+        AI and HYBRID reviews remain pending for worker processing.
         """
 
         if review.status != CodeReview.Status.PENDING:
@@ -99,12 +132,30 @@ class CodeReviewService:
                 "Only pending reviews can be started."
             )
 
+        now = timezone.now()
+
         static_findings = self.run_static_analysis(review)
 
+        if review.review_type == CodeReview.ReviewType.STATIC:
+            summary = self.generate_static_summary(
+                static_findings
+            )
+
+            return self.review_repository.update(
+                review,
+                status=CodeReview.Status.COMPLETED,
+                started_at=now,
+                completed_at=now,
+                findings=static_findings,
+                corrected_code=review.source_code,
+                summary=summary,
+                error_message="",
+            )
+
+        # AI and HYBRID reviews are processed by the worker.
+        # Preserve static findings for HYBRID reviews.
         return self.review_repository.update(
             review,
-            status=CodeReview.Status.RUNNING,
-            started_at=timezone.now(),
             findings=static_findings,
             error_message="",
         )
