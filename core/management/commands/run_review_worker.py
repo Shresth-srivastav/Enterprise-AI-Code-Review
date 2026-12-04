@@ -51,11 +51,7 @@ class Command(BaseCommand):
 
         self.repository = CodeReviewRepository()
         self.service = CodeReviewService()
-
-        # One unique ID for this worker process.
         self.worker_id = str(uuid.uuid4())
-
-        # Force recovery check when the worker starts.
         self.last_recovery_time = 0.0
 
         self.stdout.write(
@@ -69,7 +65,6 @@ class Command(BaseCommand):
             while True:
                 try:
                     self.recover_stale_reviews()
-
                     processed = self.process_next_review()
 
                 except Exception:
@@ -106,9 +101,7 @@ class Command(BaseCommand):
         )
 
     def recover_stale_reviews(self):
-        """
-        Periodically recover reviews abandoned by crashed workers.
-        """
+        """Periodically recover reviews abandoned by crashed workers."""
 
         current_time = time.monotonic()
 
@@ -139,9 +132,7 @@ class Command(BaseCommand):
             )
 
     def process_next_review(self) -> bool:
-        """
-        Claim and process one pending AI or hybrid review.
-        """
+        """Claim and process one pending AI or hybrid review."""
 
         review = self.repository.claim_next_pending_review(
             worker_id=self.worker_id,
@@ -187,7 +178,7 @@ class Command(BaseCommand):
                     "AI corrected code must be a string."
                 )
 
-        except Exception as exc:
+        except Exception:
             logger.exception(
                 "AI analysis failed for review %s.",
                 review.id,
@@ -196,23 +187,24 @@ class Command(BaseCommand):
             if review.review_type == CodeReview.ReviewType.HYBRID:
                 self.complete_hybrid_fallback(review)
             else:
-                self.service.fail_review(
+                result = self.service.fail_review(
                     review,
                     "AI analysis failed. "
                     "Check worker logs for details.",
+                    worker_id=self.worker_id,
                 )
 
-                self.clear_worker_lock(review)
-
-                self.stderr.write(
-                    self.style.ERROR(
-                        f"Review {review.id} failed."
+                if result is None:
+                    self.log_ownership_lost(review)
+                else:
+                    self.stderr.write(
+                        self.style.ERROR(
+                            f"Review {review.id} failed."
+                        )
                     )
-                )
 
             return True
 
-        # Combine AI and static findings for hybrid reviews.
         if review.review_type == CodeReview.ReviewType.HYBRID:
             static_count = (
                 len(review.findings)
@@ -228,14 +220,17 @@ class Command(BaseCommand):
         else:
             summary = ai_summary
 
-        self.service.complete_review(
+        result = self.service.complete_review(
             review=review,
             corrected_code=corrected_code,
             findings=ai_findings,
             summary=summary,
+            worker_id=self.worker_id,
         )
 
-        self.clear_worker_lock(review)
+        if result is None:
+            self.log_ownership_lost(review)
+            return True
 
         self.stdout.write(
             self.style.SUCCESS(
@@ -250,8 +245,7 @@ class Command(BaseCommand):
         review: CodeReview,
     ) -> None:
         """
-        Complete a hybrid review using static findings
-        when AI analysis is unavailable or invalid.
+        Complete a hybrid review with static findings if AI fails.
         """
 
         static_count = (
@@ -267,14 +261,17 @@ class Command(BaseCommand):
             "Only static analysis findings are included."
         )
 
-        self.service.complete_review(
+        result = self.service.complete_review(
             review=review,
             corrected_code=review.source_code,
             findings=[],
             summary=summary,
+            worker_id=self.worker_id,
         )
 
-        self.clear_worker_lock(review)
+        if result is None:
+            self.log_ownership_lost(review)
+            return
 
         self.stdout.write(
             self.style.WARNING(
@@ -283,13 +280,19 @@ class Command(BaseCommand):
             )
         )
 
-    def clear_worker_lock(self, review: CodeReview) -> None:
-        """
-        Clear worker ownership after processing finishes.
-        """
+    def log_ownership_lost(self, review: CodeReview) -> None:
+        """Log when this worker no longer owns a review."""
 
-        self.repository.update(
-            review,
-            locked_at=None,
-            worker_id="",
+        logger.warning(
+            "Worker %s lost ownership of review %s. "
+            "The result was not saved.",
+            self.worker_id,
+            review.id,
+        )
+
+        self.stderr.write(
+            self.style.WARNING(
+                f"Review {review.id} ownership changed. "
+                "This worker discarded its result."
+            )
         )

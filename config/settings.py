@@ -31,6 +31,15 @@ if not SECRET_KEY:
 
 DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 
+# Production must use a strong, randomly generated secret.
+if not DEBUG and (
+    len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 5
+):
+    raise RuntimeError(
+        "Production DJANGO_SECRET_KEY must be at least "
+        "50 characters long and sufficiently random."
+    )
+
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv(
@@ -40,30 +49,53 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
-
 # Render / reverse proxy HTTPS support
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Enable HTTPS protections by default in production.
 SECURE_SSL_REDIRECT = (
-    os.getenv("SECURE_SSL_REDIRECT", "False").lower() == "true"
+    os.getenv(
+        "SECURE_SSL_REDIRECT",
+        "False" if DEBUG else "True",
+    ).lower() == "true"
 )
 
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SECURE = (
+    os.getenv(
+        "SESSION_COOKIE_SECURE",
+        "False" if DEBUG else "True",
+    ).lower() == "true"
+)
+
+CSRF_COOKIE_SECURE = (
+    os.getenv(
+        "CSRF_COOKIE_SECURE",
+        "False" if DEBUG else "True",
+    ).lower() == "true"
+)
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 
 SECURE_HSTS_SECONDS = int(
-    os.getenv("SECURE_HSTS_SECONDS", "0")
+    os.getenv(
+        "SECURE_HSTS_SECONDS",
+        "0" if DEBUG else "31536000",
+    )
 )
 
 SECURE_HSTS_INCLUDE_SUBDOMAINS = (
-    os.getenv("SECURE_HSTS_INCLUDE_SUBDOMAINS", "False").lower() == "true"
+    os.getenv(
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+        "False",
+    ).lower() == "true"
 )
 
 SECURE_HSTS_PRELOAD = (
-    os.getenv("SECURE_HSTS_PRELOAD", "False").lower() == "true"
+    os.getenv(
+        "SECURE_HSTS_PRELOAD",
+        "False",
+    ).lower() == "true"
 )
 
 

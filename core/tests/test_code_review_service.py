@@ -33,12 +33,30 @@ class CodeReviewServiceTests(TestCase):
         )
 
         self.source_code = "print('Hello, World!')"
+        self.worker_id = "test-worker-001"
 
         self.review = CodeReview.objects.create(
             project=self.project,
             source_code=self.source_code,
             review_type=CodeReview.ReviewType.HYBRID,
             status=CodeReview.Status.PENDING,
+        )
+
+    def prepare_running_review(self):
+        """Prepare a review owned by the test worker."""
+
+        self.review.status = CodeReview.Status.RUNNING
+        self.review.worker_id = self.worker_id
+        self.review.locked_at = timezone.now()
+        self.review.started_at = timezone.now()
+
+        self.review.save(
+            update_fields=[
+                "status",
+                "worker_id",
+                "locked_at",
+                "started_at",
+            ]
         )
 
     # --------------------------------------------------
@@ -188,8 +206,7 @@ class CodeReviewServiceTests(TestCase):
     # --------------------------------------------------
 
     def test_complete_review_saves_results(self):
-        self.review.status = CodeReview.Status.RUNNING
-        self.review.save(update_fields=["status"])
+        self.prepare_running_review()
 
         findings = [
             {
@@ -203,8 +220,10 @@ class CodeReviewServiceTests(TestCase):
             corrected_code="print('Hello, World!')",
             findings=findings,
             summary="Review completed.",
+            worker_id=self.worker_id,
         )
 
+        self.assertIsNotNone(result)
         self.assertEqual(result.status, CodeReview.Status.COMPLETED)
         self.assertEqual(
             result.corrected_code,
@@ -213,6 +232,8 @@ class CodeReviewServiceTests(TestCase):
         self.assertEqual(result.findings, findings)
         self.assertEqual(result.summary, "Review completed.")
         self.assertIsNotNone(result.completed_at)
+        self.assertIsNone(result.locked_at)
+        self.assertEqual(result.worker_id, "")
 
     def test_complete_review_preserves_static_findings(self):
         static_findings = [
@@ -223,9 +244,10 @@ class CodeReviewServiceTests(TestCase):
             }
         ]
 
-        self.review.status = CodeReview.Status.RUNNING
+        self.prepare_running_review()
+
         self.review.findings = static_findings
-        self.review.save(update_fields=["status", "findings"])
+        self.review.save(update_fields=["findings"])
 
         ai_findings = [
             {
@@ -239,25 +261,40 @@ class CodeReviewServiceTests(TestCase):
             corrected_code=self.source_code,
             findings=ai_findings,
             summary="Hybrid review completed.",
+            worker_id=self.worker_id,
         )
 
+        self.assertIsNotNone(result)
         self.assertEqual(
             result.findings,
             static_findings + ai_findings,
         )
 
     def test_complete_review_rejects_non_running_review(self):
+        result = self.service.complete_review(
+            review=self.review,
+            corrected_code="print('Hello')",
+            findings=[],
+            summary="Completed.",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNone(result)
+
+    def test_complete_review_rejects_missing_worker_id(self):
+        self.prepare_running_review()
+
         with self.assertRaises(ValidationError):
             self.service.complete_review(
                 review=self.review,
                 corrected_code="print('Hello')",
                 findings=[],
                 summary="Completed.",
+                worker_id="",
             )
 
     def test_complete_review_rejects_invalid_findings(self):
-        self.review.status = CodeReview.Status.RUNNING
-        self.review.save(update_fields=["status"])
+        self.prepare_running_review()
 
         with self.assertRaises(ValidationError):
             self.service.complete_review(
@@ -265,11 +302,11 @@ class CodeReviewServiceTests(TestCase):
                 corrected_code="print('Hello')",
                 findings="not a list",
                 summary="Completed.",
+                worker_id=self.worker_id,
             )
 
     def test_complete_review_rejects_invalid_corrected_code(self):
-        self.review.status = CodeReview.Status.RUNNING
-        self.review.save(update_fields=["status"])
+        self.prepare_running_review()
 
         with self.assertRaises(ValidationError):
             self.service.complete_review(
@@ -277,11 +314,11 @@ class CodeReviewServiceTests(TestCase):
                 corrected_code=None,
                 findings=[],
                 summary="Completed.",
+                worker_id=self.worker_id,
             )
 
     def test_complete_review_rejects_invalid_summary(self):
-        self.review.status = CodeReview.Status.RUNNING
-        self.review.save(update_fields=["status"])
+        self.prepare_running_review()
 
         with self.assertRaises(ValidationError):
             self.service.complete_review(
@@ -289,18 +326,57 @@ class CodeReviewServiceTests(TestCase):
                 corrected_code="print('Hello')",
                 findings=[],
                 summary=None,
+                worker_id=self.worker_id,
             )
+
+    def test_old_worker_cannot_complete_review_owned_by_new_worker(self):
+        self.prepare_running_review()
+
+        self.review.worker_id = "new-worker-002"
+        self.review.save(update_fields=["worker_id"])
+
+        result = self.service.complete_review(
+            review=self.review,
+            corrected_code="print('old worker result')",
+            findings=[],
+            summary="Old worker result.",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNone(result)
+
+        self.review.refresh_from_db()
+
+        self.assertEqual(self.review.status, CodeReview.Status.RUNNING)
+        self.assertEqual(self.review.worker_id, "new-worker-002")
+        self.assertEqual(self.review.corrected_code, "")
 
     # --------------------------------------------------
     # REVIEW FAILURE
     # --------------------------------------------------
 
-    def test_fail_review_from_pending_sets_timestamps(self):
+    def test_fail_review_rejects_pending_review(self):
         result = self.service.fail_review(
             review=self.review,
             error_message="Review engine failed.",
+            worker_id=self.worker_id,
         )
 
+        self.assertIsNone(result)
+
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.status, CodeReview.Status.PENDING)
+
+    def test_fail_review_from_running_sets_timestamps(self):
+        self.prepare_running_review()
+
+        result = self.service.fail_review(
+            review=self.review,
+            error_message="Review engine failed.",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNotNone(result)
         self.assertEqual(result.status, CodeReview.Status.FAILED)
         self.assertEqual(
             result.error_message,
@@ -308,19 +384,20 @@ class CodeReviewServiceTests(TestCase):
         )
         self.assertIsNotNone(result.started_at)
         self.assertIsNotNone(result.completed_at)
+        self.assertIsNone(result.locked_at)
+        self.assertEqual(result.worker_id, "")
 
-    def test_fail_review_from_running_preserves_started_at(self):
-        original_started_at = timezone.now()
-
-        self.review.status = CodeReview.Status.RUNNING
-        self.review.started_at = original_started_at
-        self.review.save(update_fields=["status", "started_at"])
+    def test_fail_review_preserves_started_at(self):
+        self.prepare_running_review()
+        original_started_at = self.review.started_at
 
         result = self.service.fail_review(
             review=self.review,
             error_message="Processing failed.",
+            worker_id=self.worker_id,
         )
 
+        self.assertIsNotNone(result)
         self.assertEqual(result.status, CodeReview.Status.FAILED)
         self.assertEqual(result.started_at, original_started_at)
         self.assertIsNotNone(result.completed_at)
@@ -329,25 +406,51 @@ class CodeReviewServiceTests(TestCase):
         self.review.status = CodeReview.Status.COMPLETED
         self.review.save(update_fields=["status"])
 
-        with self.assertRaises(ValidationError):
-            self.service.fail_review(
-                review=self.review,
-                error_message="Failure",
-            )
+        result = self.service.fail_review(
+            review=self.review,
+            error_message="Failure",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNone(result)
 
     def test_fail_review_rejects_already_failed_review(self):
         self.review.status = CodeReview.Status.FAILED
         self.review.save(update_fields=["status"])
 
-        with self.assertRaises(ValidationError):
-            self.service.fail_review(
-                review=self.review,
-                error_message="Another failure.",
-            )
+        result = self.service.fail_review(
+            review=self.review,
+            error_message="Another failure.",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNone(result)
 
     def test_fail_review_rejects_empty_error_message(self):
+        self.prepare_running_review()
+
         with self.assertRaises(ValidationError):
             self.service.fail_review(
                 review=self.review,
                 error_message="   ",
+                worker_id=self.worker_id,
             )
+
+    def test_old_worker_cannot_fail_review_owned_by_new_worker(self):
+        self.prepare_running_review()
+
+        self.review.worker_id = "new-worker-002"
+        self.review.save(update_fields=["worker_id"])
+
+        result = self.service.fail_review(
+            review=self.review,
+            error_message="Old worker failure.",
+            worker_id=self.worker_id,
+        )
+
+        self.assertIsNone(result)
+
+        self.review.refresh_from_db()
+
+        self.assertEqual(self.review.status, CodeReview.Status.RUNNING)
+        self.assertEqual(self.review.worker_id, "new-worker-002")

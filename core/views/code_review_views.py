@@ -26,10 +26,14 @@ class CodeReviewListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return CodeReview.objects.filter(
-            project__owner=self.request.user,
-            is_deleted=False,
-        ).select_related("project").order_by("-created_at")
+        return (
+            CodeReview.objects.filter(
+                project__owner=self.request.user,
+                is_deleted=False,
+            )
+            .select_related("project")
+            .order_by("-created_at")
+        )
 
 
 class CodeReviewDetailView(generics.RetrieveAPIView):
@@ -82,6 +86,9 @@ class CodeReviewWorkerLifecycleBaseView(
             is_deleted=False,
         ).select_related("project")
 
+    def get_worker_id(self):
+        return self.request.user.worker_id
+
 
 class CodeReviewStartView(CodeReviewLifecycleBaseView):
     """Allow project owners to start their pending reviews."""
@@ -107,7 +114,7 @@ class CodeReviewStartView(CodeReviewLifecycleBaseView):
 class CodeReviewCompleteView(
     CodeReviewWorkerLifecycleBaseView
 ):
-    """Allow only the trusted worker to complete reviews."""
+    """Allow only the owning worker to complete reviews."""
 
     serializer_class = CodeReviewCompletionSerializer
 
@@ -118,18 +125,31 @@ class CodeReviewCompleteView(
         serializer.is_valid(raise_exception=True)
 
         try:
-            review = self.service_class().complete_review(
+            result = self.service_class().complete_review(
                 review=review,
+                worker_id=self.get_worker_id(),
                 **serializer.validated_data,
             )
         except DjangoValidationError as exc:
             self.handle_service_error(exc)
 
+        if result is None:
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Worker no longer owns this review. "
+                        "The result was not saved."
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         return Response(
             {
                 "success": True,
                 "message": "Code review completed successfully.",
-                "data": CodeReviewSerializer(review).data,
+                "data": CodeReviewSerializer(result).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -138,7 +158,7 @@ class CodeReviewCompleteView(
 class CodeReviewFailView(
     CodeReviewWorkerLifecycleBaseView
 ):
-    """Allow only the trusted worker to fail reviews."""
+    """Allow only the owning worker to fail reviews."""
 
     serializer_class = CodeReviewFailureSerializer
 
@@ -149,18 +169,31 @@ class CodeReviewFailView(
         serializer.is_valid(raise_exception=True)
 
         try:
-            review = self.service_class().fail_review(
+            result = self.service_class().fail_review(
                 review=review,
+                worker_id=self.get_worker_id(),
                 **serializer.validated_data,
             )
         except DjangoValidationError as exc:
             self.handle_service_error(exc)
 
+        if result is None:
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Worker no longer owns this review. "
+                        "The failure result was not saved."
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         return Response(
             {
                 "success": True,
                 "message": "Code review marked as failed.",
-                "data": CodeReviewSerializer(review).data,
+                "data": CodeReviewSerializer(result).data,
             },
             status=status.HTTP_200_OK,
         )

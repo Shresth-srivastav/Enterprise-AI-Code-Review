@@ -35,10 +35,6 @@ class CodeReviewRepository(BaseRepository[CodeReview]):
     ) -> CodeReview | None:
         """
         Atomically claim one pending AI or hybrid review.
-
-        A conditional UPDATE ensures that two workers cannot
-        successfully claim the same pending review.
-        This approach is compatible with SQLite.
         """
 
         if worker_id is None:
@@ -80,7 +76,74 @@ class CodeReviewRepository(BaseRepository[CodeReview]):
             updated_at=now,
         )
 
-        # Another worker may have claimed this review first.
+        if updated_count != 1:
+            return None
+
+        return self.model.objects.filter(
+            id=review_id,
+            is_deleted=False,
+        ).first()
+
+    def update_if_owned(
+        self,
+        review_id,
+        worker_id: str,
+        **validated_data,
+    ) -> CodeReview | None:
+        """
+        Atomically update a running review only if the supplied
+        worker still owns it.
+
+        Ownership verification and update happen in one SQL UPDATE.
+        The worker lock is cleared as part of the same operation.
+
+        Returns None if ownership has been lost.
+        """
+
+        if not worker_id:
+            raise ValueError("A valid worker_id is required.")
+
+        protected_fields = {
+            "id",
+            "created_at",
+            "updated_at",
+            "is_deleted",
+            "worker_id",
+            "locked_at",
+        }
+
+        model_fields = {
+            field.name
+            for field in self.model._meta.concrete_fields
+        }
+
+        for field in validated_data:
+            if field in protected_fields:
+                raise ValueError(
+                    f"Updating '{field}' is not allowed."
+                )
+
+            if field not in model_fields:
+                raise ValueError(
+                    f"Unknown model field: '{field}'."
+                )
+
+        now = timezone.now()
+
+        updates = {
+            **validated_data,
+            "worker_id": "",
+            "locked_at": None,
+            "updated_at": now,
+        }
+
+        updated_count = self.model.objects.filter(
+            id=review_id,
+            status=CodeReview.Status.RUNNING,
+            worker_id=worker_id,
+            is_deleted=False,
+        ).update(**updates)
+
         if updated_count != 1:
             return None
 
@@ -95,13 +158,10 @@ class CodeReviewRepository(BaseRepository[CodeReview]):
         max_attempts: int = 3,
     ) -> int:
         """
-        Recover reviews that have remained RUNNING beyond
-        the configured timeout.
+        Recover reviews abandoned by crashed workers.
 
-        Reviews below max_attempts are returned to PENDING.
-        Reviews that exhausted their attempts are marked FAILED.
-
-        Returns the total number of recovered or failed reviews.
+        Reviews below max_attempts are requeued.
+        Reviews at or above max_attempts are marked FAILED.
         """
 
         if stale_after_minutes <= 0:
@@ -123,7 +183,6 @@ class CodeReviewRepository(BaseRepository[CodeReview]):
             locked_at__lt=cutoff,
         )
 
-        # Permanently fail reviews that have exhausted their attempts.
         failed_count = stale_reviews.filter(
             attempt_count__gte=max_attempts,
         ).update(
@@ -139,7 +198,6 @@ class CodeReviewRepository(BaseRepository[CodeReview]):
             updated_at=now,
         )
 
-        # Requeue reviews that still have attempts remaining.
         requeued_count = stale_reviews.filter(
             attempt_count__lt=max_attempts,
         ).update(

@@ -51,7 +51,6 @@ class CodeReviewSerializer(serializers.ModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-
         request = self.context.get("request")
 
         if request and request.user.is_authenticated:
@@ -80,28 +79,34 @@ class CodeReviewSerializer(serializers.ModelSerializer):
             )
 
         except DjangoValidationError as exc:
-            if hasattr(exc, "message_dict"):
-                detail = exc.message_dict
-            else:
-                detail = exc.messages
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else exc.messages
+            )
 
             raise serializers.ValidationError(detail) from exc
+
 
 class CodeReviewCompletionSerializer(serializers.Serializer):
     """
     Validate data required to complete a code review.
+    Worker identity is obtained from authentication, not request data.
     """
 
     corrected_code = serializers.CharField(allow_blank=True)
+
     findings = serializers.ListField(
         child=serializers.DictField(),
     )
+
     summary = serializers.CharField(allow_blank=True)
 
 
 class CodeReviewFailureSerializer(serializers.Serializer):
     """
     Validate data required to fail a code review.
+    Worker identity is obtained from authentication, not request data.
     """
 
     error_message = serializers.CharField(

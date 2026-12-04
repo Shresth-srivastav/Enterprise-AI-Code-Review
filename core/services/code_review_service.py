@@ -133,7 +133,6 @@ class CodeReviewService:
             )
 
         now = timezone.now()
-
         static_findings = self.run_static_analysis(review)
 
         if review.review_type == CodeReview.ReviewType.STATIC:
@@ -152,8 +151,6 @@ class CodeReviewService:
                 error_message="",
             )
 
-        # AI and HYBRID reviews are processed by the worker.
-        # Preserve static findings for HYBRID reviews.
         return self.review_repository.update(
             review,
             findings=static_findings,
@@ -166,11 +163,17 @@ class CodeReviewService:
         corrected_code: str,
         findings: list,
         summary: str,
-    ) -> CodeReview:
+        worker_id: str,
+    ) -> CodeReview | None:
+        """
+        Complete a review only if the worker still owns it.
 
-        if review.status != CodeReview.Status.RUNNING:
+        Returns None if the worker has lost ownership.
+        """
+
+        if not worker_id:
             raise ValidationError(
-                "Only running reviews can be completed."
+                "Worker ID is required to complete a review."
             )
 
         if not isinstance(corrected_code, str):
@@ -196,8 +199,9 @@ class CodeReviewService:
 
         combined_findings = existing_findings + findings
 
-        return self.review_repository.update(
-            review,
+        return self.review_repository.update_if_owned(
+            review.id,
+            worker_id,
             status=CodeReview.Status.COMPLETED,
             corrected_code=corrected_code,
             findings=combined_findings,
@@ -210,14 +214,17 @@ class CodeReviewService:
         self,
         review: CodeReview,
         error_message: str,
-    ) -> CodeReview:
+        worker_id: str,
+    ) -> CodeReview | None:
+        """
+        Mark a review as failed only if the worker still owns it.
 
-        if review.status not in {
-            CodeReview.Status.PENDING,
-            CodeReview.Status.RUNNING,
-        }:
+        Returns None if the worker has lost ownership.
+        """
+
+        if not worker_id:
             raise ValidationError(
-                "Only pending or running reviews can fail."
+                "Worker ID is required to fail a review."
             )
 
         if not isinstance(error_message, str) or not error_message.strip():
@@ -227,13 +234,11 @@ class CodeReviewService:
 
         now = timezone.now()
 
-        updates = {
-            "status": CodeReview.Status.FAILED,
-            "error_message": error_message,
-            "completed_at": now,
-        }
-
-        if review.started_at is None:
-            updates["started_at"] = now
-
-        return self.review_repository.update(review, **updates)
+        return self.review_repository.update_if_owned(
+            review.id,
+            worker_id,
+            status=CodeReview.Status.FAILED,
+            error_message=error_message,
+            completed_at=now,
+            started_at=review.started_at or now,
+        )

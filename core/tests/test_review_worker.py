@@ -183,6 +183,8 @@ class ReviewWorkerTests(TestCase):
         self.assertEqual(review.corrected_code, review.source_code)
         self.assertIsNone(review.locked_at)
         self.assertEqual(review.worker_id, "")
+
+    
     @patch("core.management.commands.run_review_worker.AIReviewEngine")
     def test_once_processes_only_one_review(self, engine_class):
         first_review = self.create_review(
